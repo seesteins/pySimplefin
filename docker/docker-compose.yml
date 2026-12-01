@@ -2,7 +2,7 @@ services:
   worker:
     build:
       context: ..
-      dockerfile: docker/Dockerfile.export
+      dockerfile: docker/Dockerfile
     entrypoint: ["/app/.venv/bin/python", "worker.py"]
     init: true
     restart: unless-stopped
