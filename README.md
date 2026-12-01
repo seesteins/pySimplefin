@@ -55,16 +55,18 @@ Recreate the worker with `docker compose up -d` from `docker/` to apply a new
 schedule; no image rebuild is needed for schedule changes. The worker attempts
 only the latest due time from the current UTC day. Keep `docker/.env` (including
 `RCLONE_REMOTE_PATH`), `docker/data`, and the existing `traefik` network on
-migration. When deploying from the Ofelia setup, remove the old Compose orphans.
+migration. When upgrading from the old `worker` service name or the Ofelia
+setup, use `docker compose up -d --build --remove-orphans` so the old containers
+are removed.
 
 Uploads get up to three attempts, six minutes per attempt and 30 seconds between
-attempts. Failure is logged (`docker compose logs worker`); if there is no
+attempts. Failure is logged (`docker compose logs pysimplefin`); if there is no
 successful publish for the scheduled time after 30 minutes, the worker is `unhealthy` in
 `docker compose ps`. Run these commands from `docker/`. To recover a completed
 export after fixing WebDAV, run:
 
 ```sh
-docker compose exec worker /app/.venv/bin/python worker.py retry-upload
+docker compose exec pysimplefin /app/.venv/bin/python worker.py retry-upload
 ```
 
 This copies the saved CSVs without querying SimpleFIN or exporting again. A new
