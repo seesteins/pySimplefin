@@ -20,6 +20,7 @@ def test_daily_schedule_and_upload_only_recovery(worker, monkeypatch, caplog):
     def at(hour, minute=0):
         return datetime(2026, 7, 12, hour, minute, tzinfo=UTC)
 
+    schedule = "15 6,18 * * *"
     calls = []
     monkeypatch.setattr(worker.subprocess, "run", lambda *args, **kwargs: calls.append("sync"))
     monkeypatch.setattr(worker, "export", lambda path: calls.append("export"))
@@ -29,19 +30,33 @@ def test_daily_schedule_and_upload_only_recovery(worker, monkeypatch, caplog):
         raise subprocess.CalledProcessError(1, "rclone")
 
     monkeypatch.setattr(worker, "upload", fail_upload)
-    worker.run_due(at(4, 59))
+    worker.run_due(at(6, 14), schedule)
     assert calls == []
-    worker.run_due(at(5))
-    assert "Daily publish missed" in caplog.text
+    worker.run_due(at(6, 15), schedule)
+    assert "Scheduled publish missed" in caplog.text
     with pytest.raises(SystemExit, match="upload-pending"):
-        worker.healthcheck(at(5, 30))
-    worker.run_due(at(6))
+        worker.healthcheck(at(6, 45), schedule)
+    worker.run_due(at(7), schedule)
     assert calls == ["sync", "export", "upload"]
 
     monkeypatch.setattr(worker, "upload", lambda path: calls.append("upload"))
     worker.retry_upload()
     assert calls == ["sync", "export", "upload", "upload"]
-    worker.healthcheck(at(6))
+    worker.healthcheck(at(7), schedule)
+    worker.run_due(at(18, 15), schedule)
+    assert calls[-3:] == ["sync", "export", "upload"]
+    assert len(calls) == 7
+    worker.healthcheck(at(18, 45), schedule)
+
+
+def test_existing_daily_publish_is_not_repeated(worker, monkeypatch):
+    worker.STATE.write_text("2026-07-12 published\n")
+    sync = Mock()
+    monkeypatch.setattr(worker.subprocess, "run", sync)
+    now = datetime(2026, 7, 12, 5, 30, tzinfo=UTC)
+    worker.run_due(now, "0 5 * * *")
+    worker.healthcheck(now, "0 5 * * *")
+    sync.assert_not_called()
 
 
 def test_upload_attempts_are_bounded(worker, monkeypatch):

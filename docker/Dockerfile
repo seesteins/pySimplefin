@@ -19,7 +19,7 @@ COPY pyproject.toml uv.lock LICENSE README.md ./
 COPY src/ src/
 
 # Install the project (without dev dependencies)
-RUN uv sync --no-dev --frozen
+RUN uv sync --no-dev --frozen --extra worker
 
 # Create directories for persistent data and exports
 RUN mkdir -p /data /data/exports

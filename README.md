@@ -42,16 +42,24 @@ database.sync(data) # Sync the data with the database.
 
 ## Scheduled Docker worker
 
-`docker/docker-compose.yml` runs one worker at **05:00 UTC**: sync the last 30
-days from SimpleFIN, export monthly CSVs, then copy them to WebDAV. A worker
-starting after 05:00 attempts today's job if it hasn't already started; it does
-not replay earlier days. Keep `docker/.env` (including `RCLONE_REMOTE_PATH`),
-`docker/data`, and the existing `traefik` network on migration. When you deploy,
-remove the old Compose orphans so Ofelia is not left running.
+The worker syncs the last 30 days from SimpleFIN, exports monthly CSVs, then
+copies them to WebDAV. Set the schedule in `docker/.env` with a five-field UTC
+cron expression:
+
+```dotenv
+PUBLISH_SCHEDULE="0 5 * * *"     # Default: daily at 05:00 UTC
+# PUBLISH_SCHEDULE="0 5,13,21 * * *"  # Every eight hours, starting at 05:00 UTC
+```
+
+Recreate the worker with `docker compose up -d` from `docker/` to apply a new
+schedule; no image rebuild is needed for schedule changes. The worker attempts
+only the latest due time from the current UTC day. Keep `docker/.env` (including
+`RCLONE_REMOTE_PATH`), `docker/data`, and the existing `traefik` network on
+migration. When deploying from the Ofelia setup, remove the old Compose orphans.
 
 Uploads get up to three attempts, six minutes per attempt and 30 seconds between
 attempts. Failure is logged (`docker compose logs worker`); if there is no
-successful publish for the due day by 05:30 UTC, the worker is `unhealthy` in
+successful publish for the scheduled time after 30 minutes, the worker is `unhealthy` in
 `docker compose ps`. Run these commands from `docker/`. To recover a completed
 export after fixing WebDAV, run:
 
@@ -60,4 +68,4 @@ docker compose exec worker /app/.venv/bin/python worker.py retry-upload
 ```
 
 This copies the saved CSVs without querying SimpleFIN or exporting again. A new
-daily job supersedes the previous job's pending state.
+scheduled job supersedes the previous job's pending state.

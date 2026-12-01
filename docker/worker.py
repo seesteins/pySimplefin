@@ -1,4 +1,4 @@
-"""Run the daily sync, export and publish in a single Compose worker."""
+"""Run the scheduled sync, export and publish in a single Compose worker."""
 
 import fcntl
 import logging
@@ -9,6 +9,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import sleep
 
+from croniter import croniter
+
 from csv_export import export, upload
 
 logger = logging.getLogger(__name__)
@@ -16,74 +18,89 @@ STATE = Path('/data/.publish-state')
 EXPORT_DIR = os.environ.get('EXPORT_DIR', '/data/exports')
 
 
-def read_state() -> tuple[str, str]:
+def read_state() -> tuple[str, str, str]:
     if not STATE.exists():
-        return '', ''
-    day, phase = STATE.read_text().split()
-    return day, phase
+        return '', '', '-'
+    slot, phase, *published = STATE.read_text().split()
+    if not published:  # The old daily worker stored only a UTC date and phase.
+        slot += 'T05:00:00+00:00'
+        published = [slot if phase == 'published' else '-']
+    return slot, phase, published[0]
 
 
-def write_state(day: str, phase: str) -> None:
+def write_state(slot: str, phase: str, published: str) -> None:
     temp = STATE.with_suffix('.tmp')
-    temp.write_text(f'{day} {phase}\n')
+    temp.write_text(f'{slot} {phase} {published}\n')
     temp.replace(STATE)
 
 
-def publish(day: str) -> None:
+def publish(slot: str) -> None:
     upload(EXPORT_DIR)
-    write_state(day, 'published')
-    logger.info('Published daily exports for %s UTC', day)
+    write_state(slot, 'published', slot)
+    logger.info('Published exports for %s', slot)
 
 
-def run_due(now: datetime) -> None:
-    if now.hour < 5:
+def latest_slot(now: datetime, schedule: str) -> datetime:
+    # get_prev is exclusive; include the current minute when it matches.
+    return croniter(schedule, now + timedelta(microseconds=1)).get_prev(datetime)
+
+
+def run_due(now: datetime, schedule: str) -> None:
+    due = latest_slot(now, schedule)
+    if due.date() < now.date():
         return
-    day = now.date().isoformat()
+    slot = due.isoformat()
     with STATE.with_suffix('.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if read_state()[0] >= day:
+        last_slot, _, published = read_state()
+        if last_slot >= slot:
             return
-        write_state(day, 'started')
-        logger.info('Starting daily job for %s UTC', day)
+        write_state(slot, 'started', published)
+        logger.info('Starting scheduled job for %s', slot)
         try:
             subprocess.run([sys.executable, 'database_sync.py'], check=True, timeout=5 * 60)
             export(EXPORT_DIR)
-            write_state(day, 'upload-pending')
-            publish(day)
+            write_state(slot, 'upload-pending', published)
+            publish(slot)
         except Exception:
-            logger.exception('Daily publish missed for %s UTC (state: %s)', day, read_state()[1])
+            logger.exception('Scheduled publish missed for %s (state: %s)', slot, read_state()[1])
 
 
 def retry_upload() -> None:
     with STATE.with_suffix('.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        day, phase = read_state()
+        slot, phase, _ = read_state()
         if phase != 'upload-pending':
             sys.exit('No completed export is pending upload.')
-        publish(day)
+        publish(slot)
 
 
-def healthcheck(now: datetime) -> None:
-    if now.hour == 5 and now.minute < 30:
-        return
-    expected = (now - timedelta(hours=5)).date().isoformat()
-    day, phase = read_state()
-    if day < expected or phase != 'published':
-        sys.exit(f'Missing publish for {expected} UTC; last state: {day} {phase}')
+def healthcheck(now: datetime, schedule: str) -> None:
+    expected = latest_slot(now - timedelta(minutes=30), schedule).isoformat()
+    slot, phase, published = read_state()
+    if published < expected:
+        sys.exit(f'Missing publish for {expected}; last state: {slot} {phase}; last publish: {published}')
 
 
 def main() -> None:
-    if sys.argv[1:] == ['healthcheck']:
-        healthcheck(datetime.now(UTC))
-    elif sys.argv[1:] == ['retry-upload']:
+    args = sys.argv[1:]
+    if args == ['retry-upload']:
         retry_upload()
-    elif not sys.argv[1:]:
-        logger.info('Worker ready; daily job is due at 05:00 UTC')
-        while True:
-            run_due(datetime.now(UTC))
-            sleep(30)
-    else:
+        return
+    if args not in ([], ['healthcheck']):
         sys.exit('Usage: worker.py [healthcheck|retry-upload]')
+
+    schedule = os.environ.get('PUBLISH_SCHEDULE', '')
+    if len(schedule.split()) != 5 or not croniter.is_valid(schedule):
+        sys.exit('PUBLISH_SCHEDULE must be a valid five-field UTC cron expression.')
+
+    if args == ['healthcheck']:
+        healthcheck(datetime.now(UTC), schedule)
+    else:
+        logger.info('Worker ready; publish schedule (UTC): %s', schedule)
+        while True:
+            run_due(datetime.now(UTC), schedule)
+            sleep(30)
 
 
 if __name__ == '__main__':

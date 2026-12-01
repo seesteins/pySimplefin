@@ -24,7 +24,9 @@ Repository = "https://github.com/seesteins/pysimplefin"
 Issues = "https://github.com/seesteins/pysimplefin/issues"
 
 [project.optional-dependencies]
+worker = ["croniter>=6,<7"]
 dev = [
+    "pysimplefin[worker]",
     "pytest>=8.4.1",
     "python-dotenv",
 ]
