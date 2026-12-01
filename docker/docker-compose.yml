@@ -1,5 +1,6 @@
 services:
   worker:
+    container_name: pysimplefin
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -27,5 +28,7 @@ services:
       retries: 1
 
 networks:
+  default:
+    name: pysimplefin
   traefik:
     external: true
