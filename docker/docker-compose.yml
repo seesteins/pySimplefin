@@ -1,60 +1,30 @@
 services:
-  # Lightweight cron scheduler that manages container lifecycle
-  scheduler:
-    image: mcuadros/ofelia:latest
-    container_name: simplefin-scheduler
-    restart: unless-stopped
-    command: daemon --docker
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /etc/localtime:/etc/localtime:ro
-    labels:
-      # job-run spins up a new container on schedule, then removes it when done
-      ofelia.job-run.sync.schedule: "0 0 5 * * *"      # every 8 hours (00:00, 08:00, 16:00 UTC)
-      ofelia.job-run.sync.container: simplefin-database-sync
-      ofelia.job-run.export.schedule: "0 15 5 * * *"
-      ofelia.job-run.export.container: simplefin-csv-export
-
-  # Database sync worker
-  database-sync:
+  worker:
     build:
       context: ..
-      dockerfile: docker/Dockerfile.sync
-    container_name: simplefin-database-sync
+      dockerfile: docker/Dockerfile.export
+    entrypoint: ["/app/.venv/bin/python", "worker.py"]
+    init: true
+    restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
     env_file:
       - ./.env
     environment:
       - DATABASE_URL=sqlite:////data/simplefin.db
       - LOOKBACK_DAYS=30
-    volumes:
-      - type: bind
-        source: ./data
-        target: /data
-    labels:
-      ofelia.enabled: "true"
-
-  # CSV export worker
-  csv-export:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.export
-    container_name: simplefin-csv-export
-    user: "${PUID:-1000}:${PGID:-1000}"
+      - EXPORT_DIR=/data/exports
     networks:
       - default
       - traefik
-    env_file:
-      - ./.env
-    environment:
-      - DATABASE_URL=sqlite:////data/simplefin.db
-      - EXPORT_DIR=/data/exports
     volumes:
       - type: bind
         source: ./data
         target: /data
-    labels:
-      ofelia.enabled: "true"
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "worker.py", "healthcheck"]
+      interval: 1m
+      timeout: 5s
+      retries: 1
 
 networks:
   traefik:

@@ -24,8 +24,7 @@ RUN uv sync --no-dev --frozen
 # Create directories for persistent data and exports
 RUN mkdir -p /data /data/exports
 
-# Copy the entrypoint script
-COPY docker/csv_export.py .
+COPY docker/csv_export.py docker/database_sync.py docker/worker.py .
 
 ENV DATABASE_URL="sqlite:////data/simplefin.db"
 ENV EXPORT_DIR="/data/exports"

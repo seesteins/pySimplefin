@@ -39,3 +39,25 @@ data = client.get_data(start_date=datetime.now()-timedelta(days=90), end_date=da
 database = DatabaseManager() # Initialize a Database Manager
 database.sync(data) # Sync the data with the database.
 ```
+
+## Scheduled Docker worker
+
+`docker/docker-compose.yml` runs one worker at **05:00 UTC**: sync the last 30
+days from SimpleFIN, export monthly CSVs, then copy them to WebDAV. A worker
+starting after 05:00 attempts today's job if it hasn't already started; it does
+not replay earlier days. Keep `docker/.env` (including `RCLONE_REMOTE_PATH`),
+`docker/data`, and the existing `traefik` network on migration. When you deploy,
+remove the old Compose orphans so Ofelia is not left running.
+
+Uploads get up to three attempts, six minutes per attempt and 30 seconds between
+attempts. Failure is logged (`docker compose logs worker`); if there is no
+successful publish for the due day by 05:30 UTC, the worker is `unhealthy` in
+`docker compose ps`. Run these commands from `docker/`. To recover a completed
+export after fixing WebDAV, run:
+
+```sh
+docker compose exec worker /app/.venv/bin/python worker.py retry-upload
+```
+
+This copies the saved CSVs without querying SimpleFIN or exporting again. A new
+daily job supersedes the previous job's pending state.
